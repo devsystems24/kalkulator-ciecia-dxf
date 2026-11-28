@@ -49,13 +49,13 @@
   [hidden] { display: none !important; }
 
   /* podgląd rysunku */
-  .stage { position: relative; min-height: 0; overflow: hidden; display: grid; place-items: center; padding: var(--s2); }
+  .stage { position: relative; min-height: 0; overflow: hidden; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); padding: var(--s2); }
   .stage.is-over { outline: 3px dashed var(--blue); outline-offset: -10px; }
-  .drop { text-align: center; max-width: 24rem; display: grid; gap: var(--s2); justify-items: center; }
+  .drop { place-self: center; text-align: center; max-width: 24rem; display: grid; gap: var(--s2); justify-items: center; }
   .drop p { color: var(--ink-soft); }
   .drop-actions { display: flex; flex-wrap: wrap; gap: var(--s1); justify-content: center; }
-  .drawing { width: 100%; height: 100%; display: grid; grid-template-rows: minmax(0, 1fr) auto; gap: var(--s1); }
-  .drawing svg { width: 100%; height: 100%; min-height: 0; }
+  .drawing { min-width: 0; min-height: 0; display: grid; grid-template-rows: minmax(0, 1fr) auto; gap: var(--s1); }
+  .drawing svg { display: block; width: 100%; height: 100%; min-height: 0; }
   .drawing .part { fill: rgb(21 25 30 / 0.05); stroke: var(--ink); }
   .drawing .hole { fill: var(--paper); stroke: var(--blue); }
   .drawing .open { fill: none; stroke: var(--warn); stroke-dasharray: 6 4; }
