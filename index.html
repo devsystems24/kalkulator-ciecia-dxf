@@ -1,0 +1,662 @@
+<!doctype html>
+<html lang="pl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Kalkulator cięcia laserowego z DXF (prototyp)</title>
+<meta name="description" content="Prototyp kalkulatora: wgraj rysunek DXF, wybierz materiał i grubość, zobacz długość cięcia, liczbę wpaleń i orientacyjną cenę.">
+<style>
+  /* Te same wartości co w konfiguratorze wiaty, plus kolor ostrzeżeń. */
+  :root {
+    --paper: #edf0f2;
+    --panel: #ffffff;
+    --ink: #15191e;
+    --ink-soft: #56606b;
+    --line: #d3d9df;
+    --blue: #1b4fd6;
+    --blue-deep: #143ca6;
+    --warn: #a14a00;
+    --font: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
+    --size-small: 0.8125rem;
+    --size-body: 0.9375rem;
+    --size-title: 1.375rem;
+    --size-price: 1.75rem;
+    --s1: 0.5rem;
+    --s2: 1rem;
+    --s3: 1.5rem;
+    --radius: 0.625rem;
+  }
+
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body {
+    margin: 0;
+    background: var(--paper);
+    color: var(--ink);
+    font-family: var(--font);
+    font-size: var(--size-body);
+    line-height: 1.45;
+    display: grid;
+    grid-template-rows: 40dvh minmax(0, 1fr);
+    height: 100dvh;
+    overflow: hidden;
+  }
+  h1, h2, p, ul, fieldset { margin: 0; }
+  ul { padding: 0; list-style: none; }
+  fieldset { border: 0; padding: 0; min-width: 0; }
+  button, input, select, textarea { font: inherit; color: inherit; }
+  :focus-visible { outline: 3px solid var(--blue); outline-offset: 2px; }
+  [hidden] { display: none !important; }
+
+  /* podgląd rysunku */
+  .stage { position: relative; min-height: 0; overflow: hidden; display: grid; place-items: center; padding: var(--s2); }
+  .stage.is-over { outline: 3px dashed var(--blue); outline-offset: -10px; }
+  .drop { text-align: center; max-width: 24rem; display: grid; gap: var(--s2); justify-items: center; }
+  .drop p { color: var(--ink-soft); }
+  .drop-actions { display: flex; flex-wrap: wrap; gap: var(--s1); justify-content: center; }
+  .drawing { width: 100%; height: 100%; display: grid; grid-template-rows: minmax(0, 1fr) auto; gap: var(--s1); }
+  .drawing svg { width: 100%; height: 100%; min-height: 0; }
+  .drawing .part { fill: rgb(21 25 30 / 0.05); stroke: var(--ink); }
+  .drawing .hole { fill: var(--paper); stroke: var(--blue); }
+  .drawing .open { fill: none; stroke: var(--warn); stroke-dasharray: 6 4; }
+  .drawing .part, .drawing .hole, .drawing .open { stroke-width: 2; vector-effect: non-scaling-stroke; stroke-linejoin: round; }
+  .drawing .pierce { fill: var(--blue); }
+  .caption { display: flex; flex-wrap: wrap; gap: 0.25rem var(--s2); justify-content: center; font-size: var(--size-small); color: var(--ink-soft); }
+  .caption strong { color: var(--ink); font-variant-numeric: tabular-nums; }
+  .dot { display: inline-block; width: 0.5rem; height: 0.5rem; border-radius: 50%; background: var(--blue); margin-right: 0.25rem; }
+
+  /* panel */
+  .panel { background: var(--panel); border-top: 1px solid var(--line); display: grid; grid-template-rows: minmax(0, 1fr) auto; min-height: 0; }
+  .scroll { overflow-y: auto; padding: var(--s2) var(--s2) var(--s3); display: grid; gap: var(--s3); align-content: start; }
+  h1 { font-size: var(--size-title); line-height: 1.2; letter-spacing: -0.01em; }
+  .lead { color: var(--ink-soft); margin-top: 0.25rem; }
+  legend, .group-title { font-weight: 600; padding: 0; margin-bottom: var(--s1); }
+
+  .fields { display: grid; grid-template-columns: 1fr 1fr; gap: var(--s2); }
+  .field { display: grid; gap: 0.25rem; font-weight: 600; }
+  .field.wide { grid-column: 1 / -1; }
+  .field input, .field select, .field textarea { min-height: 2.75rem; padding: 0.5rem 0.75rem; border: 1px solid var(--ink-soft); border-radius: var(--radius); background: #fff; font-weight: 400; width: 100%; }
+  .field textarea { min-height: 5rem; resize: vertical; }
+  .file-name { font-weight: 400; color: var(--ink-soft); font-size: var(--size-small); overflow-wrap: anywhere; }
+
+  .facts { display: grid; grid-template-columns: 1fr auto; gap: 0.25rem var(--s2); margin: 0; }
+  .facts dt { color: var(--ink-soft); }
+  .facts dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
+  .facts .sum { font-weight: 600; color: var(--ink); border-top: 1px solid var(--line); padding-top: 0.375rem; margin-top: 0.25rem; }
+  .warnings { display: grid; gap: var(--s1); }
+  .warnings li { padding: var(--s1) 0.75rem; border-left: 3px solid var(--warn); background: rgb(161 74 0 / 0.07); }
+  .error { padding: var(--s2); border-left: 3px solid var(--warn); background: rgb(161 74 0 / 0.07); }
+  .note { color: var(--ink-soft); font-size: var(--size-small); }
+  details summary { cursor: pointer; font-weight: 600; }
+  .rates { width: 100%; border-collapse: collapse; margin-top: var(--s1); font-size: var(--size-small); font-variant-numeric: tabular-nums; }
+  .rates th, .rates td { text-align: right; padding: 0.25rem 0.375rem; border-bottom: 1px solid var(--line); }
+  .rates th:first-child, .rates td:first-child { text-align: left; }
+
+  .bar { border-top: 1px solid var(--line); padding: var(--s1) var(--s2) calc(var(--s1) + env(safe-area-inset-bottom)); display: grid; grid-template-columns: 1fr auto; gap: var(--s1) var(--s2); align-items: center; background: var(--panel); }
+  .price-label { font-size: var(--size-small); color: var(--ink-soft); }
+  .price { font-size: var(--size-price); font-weight: 700; line-height: 1.1; font-variant-numeric: tabular-nums; letter-spacing: -0.01em; }
+  .actions { display: grid; gap: 0.375rem; }
+  .btn { min-height: 2.75rem; padding: 0 var(--s2); border-radius: var(--radius); border: 1px solid transparent; font-weight: 600; cursor: pointer; }
+  .btn-main { background: var(--blue); color: #fff; }
+  .btn-main:hover { background: var(--blue-deep); }
+  .btn-quiet { background: transparent; border-color: var(--ink); }
+  .btn-quiet:hover { background: rgb(21 25 30 / 0.06); }
+  .btn[disabled] { opacity: 0.5; cursor: not-allowed; }
+
+  /* formularz zapytania */
+  dialog { width: min(28rem, calc(100vw - 2rem)); border: 0; border-radius: var(--radius); padding: var(--s3); color: var(--ink); box-shadow: 0 20px 50px -20px rgb(21 25 30 / 0.5); }
+  dialog::backdrop { background: rgb(21 25 30 / 0.55); }
+  dialog h2 { font-size: 1.1875rem; margin-bottom: 0.25rem; }
+  dialog form { display: grid; gap: var(--s2); margin-top: var(--s2); }
+  .result { margin-top: var(--s2); padding: var(--s2); border-left: 3px solid var(--blue); background: rgb(27 79 214 / 0.07); }
+  dialog .btn { width: 100%; }
+  .close-row { margin-top: var(--s1); }
+
+  @media (min-width: 56rem) {
+    body { grid-template-rows: minmax(0, 1fr); grid-template-columns: minmax(0, 1fr) 26rem; }
+    .stage { padding: var(--s3); }
+    .panel { border-top: 0; border-left: 1px solid var(--line); }
+    .scroll { padding: var(--s3); }
+    .bar { padding: var(--s2) var(--s3); grid-template-columns: 1fr; }
+  }
+</style>
+</head>
+<body>
+
+<div class="stage" id="stage">
+  <div class="drop" id="drop">
+    <p>Przeciągnij tutaj rysunek DXF albo wybierz go z dysku. Plik zostaje w Twojej przeglądarce.</p>
+    <div class="drop-actions">
+      <button class="btn btn-main" type="button" id="pick">Wybierz plik DXF</button>
+      <button class="btn btn-quiet" type="button" id="sample">Wczytaj przykładowy detal</button>
+    </div>
+  </div>
+  <div class="drawing" id="drawing" hidden>
+    <svg id="svg" role="img" aria-label="Podgląd konturów z rysunku"></svg>
+    <p class="caption">
+      <span>Gabaryt <strong id="c-size"></strong></span>
+      <span><span class="dot"></span>punkt wpalenia na konturze</span>
+    </p>
+  </div>
+  <input type="file" id="file" accept=".dxf,application/dxf,image/vnd.dxf" hidden>
+</div>
+
+<main class="panel">
+  <div class="scroll">
+    <header>
+      <h1>Wycena cięcia laserowego</h1>
+      <p class="lead">Wgraj rysunek, wybierz blachę i od razu zobacz orientacyjny koszt.</p>
+    </header>
+
+    <fieldset>
+      <legend>Zlecenie</legend>
+      <div class="fields">
+        <div class="field wide">
+          <span>Rysunek</span>
+          <span class="file-name" id="file-name">Nie wybrano pliku</span>
+          <button class="btn btn-quiet" type="button" id="change">Wybierz plik DXF</button>
+        </div>
+        <label class="field wide">Materiał
+          <select id="material"></select>
+        </label>
+        <label class="field">Grubość
+          <select id="thickness"></select>
+        </label>
+        <label class="field">Liczba sztuk
+          <input type="number" id="qty" min="1" max="10000" step="1" value="1" inputmode="numeric">
+        </label>
+        <label class="field wide">Jednostki rysunku
+          <select id="units">
+            <option value="auto">Z pliku (domyślnie milimetry)</option>
+            <option value="1">Milimetry</option>
+            <option value="10">Centymetry</option>
+            <option value="1000">Metry</option>
+            <option value="25.4">Cale</option>
+          </select>
+        </label>
+      </div>
+    </fieldset>
+
+    <p class="error" id="error" role="alert" hidden></p>
+
+    <section id="results" aria-labelledby="results-title" hidden>
+      <p class="group-title" id="results-title">Co policzyłem z rysunku</p>
+      <dl class="facts">
+        <dt>Długość cięcia</dt><dd id="r-length"></dd>
+        <dt>Kontury zamknięte</dt><dd id="r-closed"></dd>
+        <dt>Liczba wpaleń</dt><dd id="r-pierces"></dd>
+        <dt>Blacha na detal z naddatkiem</dt><dd id="r-sheet"></dd>
+        <dt>Masa blachy na detal</dt><dd id="r-mass"></dd>
+      </dl>
+    </section>
+
+    <ul class="warnings" id="warnings" hidden></ul>
+
+    <section id="cost" aria-labelledby="cost-title" hidden>
+      <p class="group-title" id="cost-title">Z czego składa się cena</p>
+      <dl class="facts">
+        <dt>Cięcie</dt><dd id="p-cut"></dd>
+        <dt>Wpalenia</dt><dd id="p-pierce"></dd>
+        <dt>Materiał</dt><dd id="p-material"></dd>
+        <dt class="sum">Jedna sztuka</dt><dd class="sum" id="p-piece"></dd>
+        <dt>Przygotowanie programu (raz)</dt><dd id="p-setup"></dd>
+      </dl>
+    </section>
+
+    <details>
+      <summary>Stawki użyte do wyceny</summary>
+      <table class="rates" id="rates"></table>
+      <p class="note" style="margin-top: var(--s1)">Naddatek blachy wokół detalu: <span id="margin-note"></span>. Wpalenie leży na linii konturu, więc do długości cięcia nie doliczam żadnych nacięć dojazdowych.</p>
+    </details>
+
+    <p class="note">Prototyp przygotowany do oferty. Stawki są przykładowe, a zapytanie z formularza nie jest nigdzie wysyłane. Kalkulator nie rozkłada detali na arkuszu.</p>
+  </div>
+
+  <div class="bar">
+    <div>
+      <div class="price-label" id="price-label">Cena orientacyjna netto</div>
+      <div class="price" id="price" aria-live="polite">—</div>
+    </div>
+    <div class="actions">
+      <button class="btn btn-main" type="button" id="ask" disabled>Wyślij zapytanie</button>
+    </div>
+  </div>
+</main>
+
+<dialog id="dialog" aria-labelledby="dialog-title">
+  <h2 id="dialog-title">Wyślij zapytanie z wyceną</h2>
+  <p class="note" id="dialog-config"></p>
+  <form id="form">
+    <label class="field">Imię i nazwisko
+      <input name="name" autocomplete="name" required>
+    </label>
+    <label class="field">E-mail
+      <input type="email" name="email" autocomplete="email" required placeholder="np. jan@firma.pl">
+    </label>
+    <label class="field">Uwagi
+      <textarea name="message" placeholder="np. termin, gatunek blachy"></textarea>
+    </label>
+    <button class="btn btn-main" type="submit">Wyślij zapytanie</button>
+  </form>
+  <p class="result" id="result" role="status" hidden></p>
+  <p class="close-row"><button class="btn btn-quiet" type="button" id="close">Wróć do wyceny</button></p>
+</dialog>
+
+<script>
+'use strict';
+// ---------- stawki (przykładowe, do podmiany na cennik firmy) ----------
+const CONFIG = {
+  marginMm: 5,            // naddatek blachy z każdej strony detalu
+  setupFee: 35,           // przygotowanie programu, raz na zlecenie
+  pierce: t => 0.10 + 0.06 * t,   // koszt jednego wpalenia [zł] dla grubości t [mm]
+  materials: [
+    { id: 's235', name: 'Stal czarna S235', density: 7850, perKg: 5.2, cut: { 1: 1.4, 2: 1.9, 3: 2.6, 4: 3.3, 5: 4.1, 6: 5.0, 8: 6.8, 10: 8.9 } },
+    { id: 'inox', name: 'Stal nierdzewna 1.4301', density: 7900, perKg: 19, cut: { 1: 2.1, 2: 2.9, 3: 3.9, 4: 5.0, 5: 6.2, 6: 7.5, 8: 10.2 } },
+    { id: 'alu', name: 'Aluminium 5754', density: 2700, perKg: 22, cut: { 1: 1.8, 2: 2.5, 3: 3.4, 4: 4.3, 5: 5.3, 6: 6.5 } }
+  ]
+};
+const UNIT_BY_INSUNITS = { 1: 25.4, 4: 1, 5: 10, 6: 1000 };
+const IGNORED = { TEXT: 'tekst', MTEXT: 'tekst', DIMENSION: 'wymiary', HATCH: 'kreskowanie', INSERT: 'bloki', POINT: 'punkty', LEADER: 'odnośniki', IMAGE: 'obrazy', ATTDEF: 'atrybuty', ATTRIB: 'atrybuty', VIEWPORT: 'rzutnie', SOLID: 'wypełnienia', '3DFACE': 'powierzchnie 3D' };
+
+// ---------- odczyt DXF ----------
+function readPairs(text) {
+  if (text.startsWith('AutoCAD Binary DXF')) throw new Error('BINARY');
+  const lines = text.split(/\r\n|\r|\n/);
+  const pairs = [];
+  for (let i = 0; i + 1 < lines.length; i += 2) pairs.push([parseInt(lines[i], 10), lines[i + 1].trim()]);
+  return pairs;
+}
+
+function readEntities(text) {
+  const pairs = readPairs(text);
+  let section = '', insunits = 0;
+  const entities = [];
+  let current = null, polyline = null;
+  for (let i = 0; i < pairs.length; i++) {
+    const [code, value] = pairs[i];
+    if (code === 0 && value === 'SECTION') { section = pairs[i + 1] ? pairs[i + 1][1] : ''; i++; current = null; continue; }
+    if (code === 0 && value === 'ENDSEC') { section = ''; current = null; continue; }
+    if (section === 'HEADER' && code === 9 && value === '$INSUNITS' && pairs[i + 1]) insunits = parseInt(pairs[i + 1][1], 10) || 0;
+    if (section !== 'ENTITIES') continue;
+    if (code === 0) {
+      current = { type: value, pairs: [], vertices: [] };
+      if (value === 'VERTEX' && polyline) { polyline.vertices.push(current); continue; }
+      if (value === 'SEQEND') { polyline = null; current = null; continue; }
+      polyline = value === 'POLYLINE' ? current : null;
+      entities.push(current);
+    } else if (current) {
+      current.pairs.push([code, value]);
+    }
+  }
+  return { entities, insunits };
+}
+
+const val = (e, code, fallback = 0) => { const p = e.pairs.find(p => p[0] === code); return p ? parseFloat(p[1]) : fallback; };
+const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+const polyLength = pts => pts.reduce((sum, p, i) => i ? sum + dist(p, pts[i - 1]) : 0, 0);
+
+function arcPoints(cx, cy, r, a0, sweep) {
+  const steps = Math.max(6, Math.ceil(Math.abs(sweep) / (Math.PI / 36)));
+  const pts = [];
+  for (let i = 0; i <= steps; i++) { const a = a0 + sweep * i / steps; pts.push([cx + r * Math.cos(a), cy + r * Math.sin(a)]); }
+  return pts;
+}
+
+// odcinek polilinii z wybrzuszeniem (bulge = tg(kąt/4), dodatni = przeciwnie do wskazówek zegara)
+function bulgeSegment(p1, p2, bulge) {
+  if (!bulge) return { pts: [p1, p2], len: dist(p1, p2) };
+  const dx = p2[0] - p1[0], dy = p2[1] - p1[1], d = Math.hypot(dx, dy);
+  if (!d) return { pts: [p1, p2], len: 0 };
+  const theta = 4 * Math.atan(bulge);
+  const r = d * (1 + bulge * bulge) / (4 * Math.abs(bulge));
+  const k = (1 - bulge * bulge) / (4 * bulge);
+  const cx = (p1[0] + p2[0]) / 2 - dy * k, cy = (p1[1] + p2[1]) / 2 + dx * k;
+  const pts = arcPoints(cx, cy, r, Math.atan2(p1[1] - cy, p1[0] - cx), theta);
+  pts[0] = p1; pts[pts.length - 1] = p2;
+  return { pts, len: r * Math.abs(theta) };
+}
+
+function polylinePath(vertices, closed) {
+  if (vertices.length < 2) return null;
+  let pts = [vertices[0].p], len = 0;
+  const count = closed ? vertices.length : vertices.length - 1;
+  for (let i = 0; i < count; i++) {
+    const seg = bulgeSegment(vertices[i].p, vertices[(i + 1) % vertices.length].p, vertices[i].bulge);
+    pts = pts.concat(seg.pts.slice(1));
+    len += seg.len;
+  }
+  return { pts, len, closed };
+}
+
+function bsplinePoints(degree, knots, ctrl) {
+  const n = ctrl.length - 1;
+  if (knots.length !== ctrl.length + degree + 1 || n < degree) return ctrl;
+  const t0 = knots[degree], t1 = knots[n + 1], samples = Math.max(24, ctrl.length * 8), out = [];
+  for (let s = 0; s <= samples; s++) {
+    const t = s === samples ? t1 - (t1 - t0) * 1e-9 : t0 + (t1 - t0) * s / samples;
+    let k = degree;
+    while (k < n && knots[k + 1] <= t) k++;
+    const d = [];
+    for (let j = 0; j <= degree; j++) d.push(ctrl[j + k - degree].slice());
+    for (let r = 1; r <= degree; r++) for (let j = degree; j >= r; j--) {
+      const i = j + k - degree, den = knots[i + degree - r + 1] - knots[i], a = den ? (t - knots[i]) / den : 0;
+      d[j] = [(1 - a) * d[j - 1][0] + a * d[j][0], (1 - a) * d[j - 1][1] + a * d[j][1]];
+    }
+    out.push(d[degree]);
+  }
+  return out;
+}
+
+function toPath(e, notes) {
+  const deg = Math.PI / 180;
+  switch (e.type) {
+    case 'LINE': {
+      const a = [val(e, 10), val(e, 20)], b = [val(e, 11), val(e, 21)];
+      return { pts: [a, b], len: dist(a, b), closed: false };
+    }
+    case 'CIRCLE': {
+      const r = val(e, 40);
+      return { pts: arcPoints(val(e, 10), val(e, 20), r, 0, 2 * Math.PI), len: 2 * Math.PI * r, closed: true };
+    }
+    case 'ARC': {
+      const r = val(e, 40), a0 = val(e, 50) * deg;
+      let sweep = val(e, 51) * deg - a0;
+      while (sweep <= 0) sweep += 2 * Math.PI;
+      return { pts: arcPoints(val(e, 10), val(e, 20), r, a0, sweep), len: r * sweep, closed: false };
+    }
+    case 'LWPOLYLINE': {
+      const vertices = [];
+      for (const [code, value] of e.pairs) {
+        if (code === 10) vertices.push({ p: [parseFloat(value), 0], bulge: 0 });
+        else if (code === 20 && vertices.length) vertices[vertices.length - 1].p[1] = parseFloat(value);
+        else if (code === 42 && vertices.length) vertices[vertices.length - 1].bulge = parseFloat(value);
+      }
+      return polylinePath(vertices, (val(e, 70) & 1) === 1);
+    }
+    case 'POLYLINE':
+      return polylinePath(e.vertices.map(v => ({ p: [val(v, 10), val(v, 20)], bulge: val(v, 42) })), (val(e, 70) & 1) === 1);
+    case 'ELLIPSE': {
+      const cx = val(e, 10), cy = val(e, 20), mx = val(e, 11), my = val(e, 21), ratio = val(e, 40, 1);
+      const t0 = val(e, 41, 0);
+      let sweep = val(e, 42, 2 * Math.PI) - t0;
+      while (sweep <= 0) sweep += 2 * Math.PI;
+      const pts = [];
+      for (let i = 0; i <= 96; i++) { const t = t0 + sweep * i / 96; pts.push([cx + mx * Math.cos(t) - my * ratio * Math.sin(t), cy + my * Math.cos(t) + mx * ratio * Math.sin(t)]); }
+      return { pts, len: polyLength(pts), closed: Math.abs(sweep - 2 * Math.PI) < 1e-6 };
+    }
+    case 'SPLINE': {
+      const ctrl = [], fit = [], knots = [];
+      for (const [code, value] of e.pairs) {
+        const v = parseFloat(value);
+        if (code === 10) ctrl.push([v, 0]); else if (code === 20 && ctrl.length) ctrl[ctrl.length - 1][1] = v;
+        else if (code === 11) fit.push([v, 0]); else if (code === 21 && fit.length) fit[fit.length - 1][1] = v;
+        else if (code === 40) knots.push(v);
+      }
+      const pts = ctrl.length > 1 ? bsplinePoints(val(e, 71, 3), knots, ctrl) : fit;
+      if (pts.length < 2) return null;
+      notes.splines++;
+      return { pts, len: polyLength(pts), closed: (val(e, 70) & 1) === 1 || dist(pts[0], pts[pts.length - 1]) < 1e-9 };
+    }
+    default:
+      return undefined;
+  }
+}
+
+// łączy luźne odcinki i łuki w kontury po wspólnych końcach
+function chain(paths, tol) {
+  const result = paths.filter(p => p.closed).map(p => ({ pts: p.pts, len: p.len, closed: true }));
+  const open = paths.filter(p => !p.closed).map(p => ({ pts: p.pts, len: p.len, used: false }));
+  const grid = new Map();
+  const cell = v => Math.round(v / tol);
+  const put = (pt, index, end) => { const key = cell(pt[0]) + ',' + cell(pt[1]); if (!grid.has(key)) grid.set(key, []); grid.get(key).push([index, end]); };
+  open.forEach((p, i) => { put(p.pts[0], i, 0); put(p.pts[p.pts.length - 1], i, 1); });
+  const near = pt => {
+    const gx = cell(pt[0]), gy = cell(pt[1]);
+    for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) {
+      for (const [index, end] of grid.get((gx + dx) + ',' + (gy + dy)) || []) {
+        const p = open[index];
+        if (!p.used && dist(end ? p.pts[p.pts.length - 1] : p.pts[0], pt) <= tol) return [index, end];
+      }
+    }
+    return null;
+  };
+  open.forEach(start => {
+    if (start.used) return;
+    start.used = true;
+    let pts = start.pts.slice(), len = start.len, hit;
+    while ((hit = near(pts[pts.length - 1]))) {
+      const next = open[hit[0]]; next.used = true;
+      pts = pts.concat((hit[1] ? next.pts.slice().reverse() : next.pts).slice(1)); len += next.len;
+    }
+    while ((hit = near(pts[0]))) {
+      const prev = open[hit[0]]; prev.used = true;
+      pts = (hit[1] ? prev.pts : prev.pts.slice().reverse()).slice(0, -1).concat(pts); len += prev.len;
+    }
+    result.push({ pts, len, closed: pts.length > 2 && dist(pts[0], pts[pts.length - 1]) <= tol });
+  });
+  return result;
+}
+
+const bboxOf = pts => pts.reduce((b, p) => [Math.min(b[0], p[0]), Math.min(b[1], p[1]), Math.max(b[2], p[0]), Math.max(b[3], p[1])], [Infinity, Infinity, -Infinity, -Infinity]);
+const areaOf = pts => Math.abs(pts.reduce((sum, p, i) => { const q = pts[(i + 1) % pts.length]; return sum + p[0] * q[1] - q[0] * p[1]; }, 0)) / 2;
+const inside = (a, b, tol) => a[0] >= b[0] - tol && a[1] >= b[1] - tol && a[2] <= b[2] + tol && a[3] <= b[3] + tol;
+
+function analyze(text, unitChoice = 'auto') {
+  const { entities, insunits } = readEntities(text);
+  const notes = { splines: 0, ignored: {}, duplicates: 0, unitFromFile: UNIT_BY_INSUNITS[insunits] || null };
+  const scale = unitChoice === 'auto' ? (notes.unitFromFile || 1) : parseFloat(unitChoice);
+  const seen = new Set();
+  const paths = [];
+  for (const e of entities) {
+    const path = toPath(e, notes);
+    if (path === undefined) { const label = IGNORED[e.type] || e.type.toLowerCase(); notes.ignored[label] = (notes.ignored[label] || 0) + 1; continue; }
+    if (!path || path.len <= 0) continue;
+    path.pts = path.pts.map(p => [p[0] * scale, p[1] * scale]);
+    path.len *= scale;
+    const ends = [path.pts[0], path.pts[path.pts.length - 1]].map(p => p.map(v => v.toFixed(3)).join(',')).sort().join('|');
+    const mid = path.pts[Math.floor(path.pts.length / 2)].map(v => v.toFixed(3)).join(',');
+    const signature = path.len.toFixed(3) + '|' + ends + '|' + mid;
+    if (seen.has(signature)) { notes.duplicates++; continue; }
+    seen.add(signature);
+    paths.push(path);
+  }
+  if (!paths.length) throw new Error('EMPTY');
+  const box = bboxOf(paths.flatMap(p => p.pts));
+  const width = box[2] - box[0], height = box[3] - box[1];
+  const tol = Math.max(0.01, Math.hypot(width, height) * 2e-5);
+  const contours = chain(paths, tol).map(c => ({ ...c, box: bboxOf(c.pts), area: c.closed ? areaOf(c.pts) : 0 }));
+  const closed = contours.filter(c => c.closed).sort((a, b) => b.area - a.area);
+  closed.forEach((c, i) => { c.role = closed.slice(0, i).some(bigger => inside(c.box, bigger.box, tol)) ? 'hole' : 'part'; });
+  contours.filter(c => !c.closed).forEach(c => { c.role = 'open'; });
+  return {
+    contours, box, width, height, notes, scale,
+    lengthMm: contours.reduce((sum, c) => sum + c.len, 0),
+    closedCount: closed.length,
+    openCount: contours.length - closed.length,
+    pierces: contours.length,
+    parts: closed.filter(c => c.role === 'part').length
+  };
+}
+
+function quote(a, materialId, thickness, qty) {
+  const material = CONFIG.materials.find(m => m.id === materialId);
+  const margin = CONFIG.marginMm;
+  const sheetW = a.width + 2 * margin, sheetH = a.height + 2 * margin;
+  const massKg = (sheetW / 1000) * (sheetH / 1000) * (thickness / 1000) * material.density;
+  const cut = (a.lengthMm / 1000) * material.cut[thickness];
+  const pierce = a.pierces * CONFIG.pierce(thickness);
+  const materialCost = massKg * material.perKg;
+  const piece = cut + pierce + materialCost;
+  return { material, sheetW, sheetH, massKg, cut, pierce, materialCost, piece, setup: CONFIG.setupFee, total: piece * qty + CONFIG.setupFee };
+}
+
+function sampleDxf() {
+  const rows = ['0', 'SECTION', '2', 'HEADER', '9', '$INSUNITS', '70', '4', '0', 'ENDSEC', '0', 'SECTION', '2', 'ENTITIES',
+    '0', 'LWPOLYLINE', '8', '0', '90', '4', '70', '1', '10', '0', '20', '0', '10', '200', '20', '0', '10', '200', '20', '120', '10', '0', '20', '120'];
+  [[20, 20], [180, 20], [180, 100], [20, 100]].forEach(([x, y]) => rows.push('0', 'CIRCLE', '8', '0', '10', String(x), '20', String(y), '40', '6'));
+  rows.push('0', 'LINE', '8', '0', '10', '70', '20', '52', '11', '130', '21', '52');
+  rows.push('0', 'ARC', '8', '0', '10', '130', '20', '60', '40', '8', '50', '270', '51', '90');
+  rows.push('0', 'LINE', '8', '0', '10', '130', '20', '68', '11', '70', '21', '68');
+  rows.push('0', 'ARC', '8', '0', '10', '70', '20', '60', '40', '8', '50', '90', '51', '270');
+  rows.push('0', 'ENDSEC', '0', 'EOF');
+  return rows.join('\n');
+}
+
+// ---------- interfejs ----------
+const $ = id => document.getElementById(id);
+const num = (n, digits = 1) => n.toLocaleString('pl-PL', { minimumFractionDigits: digits, maximumFractionDigits: digits });
+const zl = n => n.toFixed(2).replace('.', ',').replace(/\B(?=(\d{3})+(?!\d))/g, ' ') + ' zł';
+const state = { text: null, name: '', analysis: null };
+
+CONFIG.materials.forEach(m => $('material').add(new Option(m.name, m.id)));
+function fillThickness() {
+  const material = CONFIG.materials.find(m => m.id === $('material').value);
+  const keep = $('thickness').value;
+  $('thickness').length = 0;
+  Object.keys(material.cut).forEach(t => $('thickness').add(new Option(t + ' mm', t)));
+  $('thickness').value = material.cut[keep] ? keep : '3';
+}
+fillThickness();
+
+function fillRates() {
+  const thicknesses = [...new Set(CONFIG.materials.flatMap(m => Object.keys(m.cut).map(Number)))].sort((a, b) => a - b);
+  let html = '<tr><th scope="col">Grubość</th>' + CONFIG.materials.map(m => '<th scope="col">' + m.name.split(' ').slice(0, 2).join(' ') + '</th>').join('') + '<th scope="col">Wpalenie</th></tr>';
+  thicknesses.forEach(t => {
+    html += '<tr><td>' + t + ' mm</td>' + CONFIG.materials.map(m => '<td>' + (m.cut[t] ? num(m.cut[t], 2) + ' zł/m' : 'brak') + '</td>').join('') + '<td>' + num(CONFIG.pierce(t), 2) + ' zł</td></tr>';
+  });
+  html += '<tr><td>Materiał</td>' + CONFIG.materials.map(m => '<td>' + num(m.perKg, 2) + ' zł/kg</td>').join('') + '<td></td></tr>';
+  $('rates').innerHTML = html;
+  $('margin-note').textContent = CONFIG.marginMm + ' mm z każdej strony';
+}
+fillRates();
+
+function draw(a) {
+  const pad = Math.max(a.width, a.height) * 0.06 + 1;
+  const svg = $('svg');
+  svg.setAttribute('viewBox', [a.box[0] - pad, -a.box[3] - pad, a.width + 2 * pad, a.height + 2 * pad].map(v => v.toFixed(3)).join(' '));
+  const order = { part: 0, hole: 1, open: 2 };
+  const r = (Math.hypot(a.width, a.height) * 0.007).toFixed(3);
+  let html = '';
+  a.contours.slice().sort((x, y) => order[x.role] - order[y.role]).forEach(c => {
+    const points = c.pts.map(p => p[0].toFixed(3) + ',' + (-p[1]).toFixed(3)).join(' ');
+    html += '<' + (c.closed ? 'polygon' : 'polyline') + ' class="' + c.role + '" points="' + points + '"/>';
+  });
+  a.contours.forEach(c => { html += '<circle class="pierce" cx="' + c.pts[0][0].toFixed(3) + '" cy="' + (-c.pts[0][1]).toFixed(3) + '" r="' + r + '"/>'; });
+  svg.innerHTML = html;
+  $('c-size').textContent = num(a.width) + ' × ' + num(a.height) + ' mm';
+}
+
+function warningsFor(a) {
+  const list = [];
+  if (a.openCount) list.push('Otwarte kontury: ' + a.openCount + '. Na podglądzie są zaznaczone linią przerywaną. Policzyłem je, ale warto sprawdzić rysunek.');
+  if (a.notes.duplicates) list.push('Pominąłem zdublowane elementy (' + a.notes.duplicates + '), żeby nie liczyć tego samego cięcia dwa razy.');
+  const ignored = Object.entries(a.notes.ignored);
+  if (ignored.length) list.push('Nie liczę elementów, które nie są konturem cięcia: ' + ignored.map(([name, count]) => name + ' (' + count + ')').join(', ') + '.');
+  if (a.notes.splines) list.push('Krzywe (' + a.notes.splines + ') policzyłem w przybliżeniu, odcinkami.');
+  if (a.parts > 1) list.push('W pliku jest kilka osobnych detali (' + a.parts + '). Wycena obejmuje je wszystkie jako jeden komplet.');
+  if ($('units').value === 'auto' && !a.notes.unitFromFile) list.push('Plik nie podaje jednostek, więc przyjąłem milimetry. Zmień jednostki, jeśli gabaryt się nie zgadza.');
+  return list;
+}
+
+function render() {
+  const error = $('error');
+  error.hidden = true;
+  if (!state.text) return;
+  try {
+    state.analysis = analyze(state.text, $('units').value);
+  } catch (e) {
+    state.analysis = null;
+    error.textContent = e.message === 'BINARY' ? 'To jest binarny plik DXF. Zapisz rysunek jako DXF tekstowy (ASCII) i wgraj go ponownie.'
+      : 'W tym pliku nie znalazłem konturów do cięcia. Sprawdź, czy to rysunek DXF z liniami, łukami lub poliliniami.';
+    error.hidden = false;
+    ['results', 'cost', 'warnings', 'drawing'].forEach(id => { $(id).hidden = true; });
+    $('drop').hidden = false;
+    $('price').textContent = '—';
+    $('ask').disabled = true;
+    return;
+  }
+  const a = state.analysis;
+  const qty = Math.max(1, Math.min(10000, parseInt($('qty').value, 10) || 1));
+  const thickness = parseInt($('thickness').value, 10);
+  const q = quote(a, $('material').value, thickness, qty);
+  state.quote = { ...q, qty, thickness };
+
+  draw(a);
+  $('drop').hidden = true; $('drawing').hidden = false;
+  $('r-length').textContent = num(a.lengthMm / 1000, 2) + ' m';
+  $('r-closed').textContent = a.closedCount;
+  $('r-pierces').textContent = a.pierces;
+  $('r-sheet').textContent = num(q.sheetW) + ' × ' + num(q.sheetH) + ' mm';
+  $('r-mass').textContent = num(q.massKg, 2) + ' kg';
+  $('p-cut').textContent = zl(q.cut);
+  $('p-pierce').textContent = zl(q.pierce);
+  $('p-material').textContent = zl(q.materialCost);
+  $('p-piece').textContent = zl(q.piece);
+  $('p-setup').textContent = zl(q.setup);
+  $('price-label').textContent = 'Cena orientacyjna netto za ' + qty + ' szt.';
+  $('price').textContent = zl(q.total);
+  const warnings = warningsFor(a);
+  $('warnings').innerHTML = '';
+  warnings.forEach(text => { const li = document.createElement('li'); li.textContent = text; $('warnings').appendChild(li); });
+  $('warnings').hidden = !warnings.length;
+  $('results').hidden = false; $('cost').hidden = false;
+  $('ask').disabled = false;
+}
+
+function load(text, name) {
+  state.text = text; state.name = name;
+  $('file-name').textContent = name;
+  $('change').textContent = 'Zmień plik';
+  render();
+}
+
+const fileInput = $('file');
+[$('pick'), $('change')].forEach(button => button.addEventListener('click', () => fileInput.click()));
+fileInput.addEventListener('change', () => {
+  const file = fileInput.files[0];
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = () => load(String(reader.result), file.name);
+  reader.readAsText(file);
+  fileInput.value = '';
+});
+$('sample').addEventListener('click', () => load(sampleDxf(), 'przykladowy-detal.dxf'));
+
+const stage = $('stage');
+['dragenter', 'dragover'].forEach(type => stage.addEventListener(type, e => { e.preventDefault(); stage.classList.add('is-over'); }));
+['dragleave', 'drop'].forEach(type => stage.addEventListener(type, e => { e.preventDefault(); stage.classList.remove('is-over'); }));
+stage.addEventListener('drop', e => {
+  const file = e.dataTransfer.files[0];
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = () => load(String(reader.result), file.name);
+  reader.readAsText(file);
+});
+
+$('material').addEventListener('change', () => { fillThickness(); render(); });
+['thickness', 'units'].forEach(id => $(id).addEventListener('change', render));
+$('qty').addEventListener('input', render);
+
+// ---------- zapytanie (prototyp: nic nie jest wysyłane) ----------
+const dialog = $('dialog'), form = $('form'), result = $('result');
+const summary = () => {
+  const a = state.analysis, q = state.quote;
+  return state.name + ', ' + q.material.name + ' ' + q.thickness + ' mm, ' + q.qty + ' szt., cięcie ' + num(a.lengthMm / 1000, 2) + ' m, wpaleń ' + a.pierces + ', około ' + zl(q.total) + ' netto';
+};
+$('ask').addEventListener('click', () => {
+  $('dialog-config').textContent = 'Do zapytania dołączymy rysunek i wycenę: ' + summary() + '.';
+  form.hidden = false; result.hidden = true;
+  dialog.showModal();
+});
+$('close').addEventListener('click', () => dialog.close());
+form.addEventListener('submit', e => {
+  e.preventDefault();
+  form.hidden = true; result.hidden = false;
+  result.textContent = 'To jest prototyp, więc zapytanie nie zostało wysłane. W gotowej wersji trafi do biura razem z plikiem i wyceną: ' + summary() + '.';
+});
+
+// uchwyt do testów
+window.dxf = { analyze, quote, sampleDxf, load, state, CONFIG };
+</script>
+</body>
+</html>
